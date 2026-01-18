@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Shooter Game Fixed</title>
+<style>
+    body { margin: 0; background: #111; overflow: hidden; }
+
+    #gameCanvas {
+        display: block;
+        touch-action: none;
+        width: 100vw;
+        height: 100vh;
+        background: #222;
+    }
+
+    #ui {
+        position: fixed;
+        top: 10px;
+        right: 10px;
+        color: white;
+        font-size: 26px;
+    }
+
+    #upgradeMenu {
+        position: fixed;
+        top: 50%; left: 50%;
+        transform: translate(-50%, -50%);
+        width: 300px;
+        background: rgba(0,0,0,0.85);
+        border: 2px solid white;
+        padding: 20px;
+        display: none;
+        color: white;
+        font-family: Arial;
+        z-index: 100;
+    }
+
+    .btn {
+        background: #444;
+        border: 1px solid #888;
+        padding: 8px;
+        margin: 6px 0;
+        color: #fff;
+        cursor: pointer;
+        width: 100%;
+        text-align: left;
+    }
+</style>
+</head>
+<body>
+
+<div id="ui">Money: 0</div>
+
+<canvas id="gameCanvas" width="400" height="600"></canvas>
+
+<div id="upgradeMenu">
+    <h3>強化メニュー</h3>
+    <div class="btn" onclick="buyUpgrade('power',100)">100円：弾の威力 +0.25</div>
+    <div class="btn" onclick="buyUpgrade('rate',100)">100円：発射頻度 1.05倍</div>
+    <div class="btn" onclick="buyUpgrade('double',800)">800円：弾2発同時</div>
+    <div class="btn" onclick="buyUpgrade('pierce',500)">500円：貫通</div>
+    <div class="btn" onclick="buyUpgrade('burst',1000)">1000円：4方向弾</div>
+    <div class="btn" onclick="buyUpgrade('size',100)">100円：弾サイズ</div>
+    <div class="btn" onclick="buyUpgrade('laser',500)">500円：レーザー</div>
+    <div class="btn" onclick="buyUpgrade('slowzone',600)">600円：減速ゾーン</div>
+    <div class="btn" onclick="buyUpgrade('wave',1200)">1200円：ウェーブ攻撃</div>
+
+    <div class="btn" onclick="startGame()">▶ゲーム再開</div>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let money = 0;
+
+let enemies = [];
+let bullets = [];
+let waves = [];
+
+// 状態
+let gameRunning = false;
+let showMenu = true;
+
+// 難易度関連
+let spawnInterval = 2000;
+let lastSpawn = 0;
+
+let enemyHPMin = 1;
+let enemyHPMax = 4;
+let enemySpeed = 1;
+let difficultyTimer = 0;
+
+// 30秒ごと
+let phaseTimer = 0;
+
+// シューター
+let shooter = {
+    x: 200,
+    y: 550,
+    power: 1,
+    rate: 300,       // 1.25倍速済み
+    size: 8,
+    double: false,
+    pierce: false,
+    burst: false
+};
+
+let lastShot = 0;
+let lastWave = 0;
+let waveUnlocked = false;
+let slowZone = false;
+let laserActive = false;
+
+//―― スマホタッチで移動 ――
+canvas.addEventListener("touchmove", e => {
+    const rect = canvas.getBoundingClientRect();
+    shooter.x = e.touches[0].clientX - rect.left;
+});
+
+//―― マウス移動 ――
+document.addEventListener("mousemove", e => {
+    const rect = canvas.getBoundingClientRect();
+    shooter.x = e.clientX - rect.left;
+});
+
+//―― 敵生成 ――
+function spawnEnemy() {
+    const hp = Math.round(Math.random() * (enemyHPMax - enemyHPMin) + enemyHPMin);
+    enemies.push({
+        x: Math.random() * 360 + 20,
+        y: -20,
+        hp: hp,
+        maxHp: hp
+    });
+}
+
+//―― 弾発射 ――
+function shoot() {
+    bullets.push({ x: shooter.x, y: shooter.y, damage: shooter.power, size: shooter.size, pierce: shooter.pierce });
+
+    if (shooter.double) {
+        bullets.push({ x: shooter.x - 10, y: shooter.y, damage: shooter.power, size: shooter.size, pierce: shooter.pierce });
+    }
+}
+
+//―― 4方向弾 ――
+function burstShot(x, y) {
+    bullets.push({ x, y, dx: 5, dy: 0, damage: 1, size: 6 });
+    bullets.push({ x, y, dx:-5, dy: 0, damage: 1, size: 6 });
+    bullets.push({ x, y, dx: 0, dy:-5, damage: 1, size: 6 });
+    bullets.push({ x, y, dx: 0, dy: 5, damage: 1, size: 6 });
+}
+
+//―― ウェーブ攻撃 ――
+function spawnWave() {
+    waves.push({ y: 300, height: 40, damage: 4 });
+}
+
+//―― 30秒ごとに待機画面 ――
+function enterWait() {
+    gameRunning = false;
+    showMenu = true;
+
+    enemies = [];
+    bullets = [];
+    waves = [];
+
+    document.getElementById("upgradeMenu").style.display = "block";
+}
+
+//―― アップグレード購入 ――
+function buyUpgrade(type, cost) {
+    if (money < cost) return;
+    money -= cost;
+
+    switch (type) {
+        case "power": shooter.power += 0.25; break;
+        case "rate": shooter.rate *= 0.95; break;
+        case "double": shooter.double = true; break;
+        case "pierce": shooter.pierce = true; break;
+        case "burst": shooter.burst = true; break;
+        case "size": shooter.size *= 1.05; break;
+        case "laser": laserActive = true; break;
+        case "slowzone": slowZone = true; break;
+        case "wave": waveUnlocked = true; break;
+    }
+}
+
+//―― 再スタート ――
+function startGame() {
+    showMenu = false;
+    document.getElementById("upgradeMenu").style.display = "none";
+
+    phaseTimer = 0;
+    lastSpawn = performance.now();
+    lastShot = performance.now();
+    lastWave = performance.now();
+
+    gameRunning = true;
+}
+
+//―― メインループ ――
+let lastTime = performance.now();
+function loop(now) {
+    const dt = now - lastTime;
+    lastTime = now;
+
+    if (gameRunning && !showMenu) update(dt);
+    draw();
+
+    requestAnimationFrame(loop);
+}
+
+//―― 更新処理 ――
+function update(dt) {
+
+    // ★ 30秒ごとに強制待機画面 ★
+    phaseTimer += dt;
+    if (phaseTimer > 30000) {
+        enterWait();
+        return;
+    }
+
+    // 敵生成
+    if (now - lastSpawn > spawnInterval) {
+        spawnEnemy();
+        lastSpawn = now;
+    }
+
+    // 弾発射
+    if (now - lastShot > shooter.rate) {
+        shoot();
+        lastShot = now;
+    }
+
+    // ウェーブ攻撃
+    if (waveUnlocked && now - lastWave > 6000) {
+        spawnWave();
+        lastWave = now;
+    }
+
+    // 敵移動
+    enemies = enemies.filter(e => {
+        let speed = enemySpeed;
+        if (slowZone && e.y > 450) speed *= 0.5;
+
+        e.y += speed;
+
+        if (e.y > 580) {
+            enterWait();
+            return false;
+        }
+        return true;
+    });
+
+    // 弾移動 + 衝突
+    bullets = bullets.filter(b => {
+        b.y -= 5;
+        if (b.dx) b.x += b.dx;
+        if (b.dy) b.y += b.dy;
+
+        let hit = false;
+        enemies.forEach((e, ei) => {
+            if (Math.abs(b.x - e.x) < 20 && Math.abs(b.y - e.y) < 20) {
+                e.hp -= b.damage;
+                hit = true;
+
+                if (shooter.burst) burstShot(e.x, e.y);
+
+                if (e.hp <= 0) {
+                    money += e.maxHp * 10;
+                    enemies.splice(ei, 1);
+                }
+            }
+        });
+
+        return b.pierce || !hit;
+    });
+
+    // ウェーブ攻撃
+    waves = waves.filter(w => {
+        enemies.forEach((e, ei) => {
+            if (e.y > w.y && e.y < w.y + w.height) {
+                e.hp -= w.damage;
+                if (e.hp <= 0) {
+                    money += e.maxHp * 10;
+                    enemies.splice(ei, 1);
+                }
+            }
+        });
+        return false;
+    });
+
+    // 難易度上昇
+    difficultyTimer += dt;
+    if (difficultyTimer > 5000) {
+        difficultyTimer = 0;
+        spawnInterval = Math.max(spawnInterval * 0.95, 500);
+        enemyHPMin = Math.round(enemyHPMin * 1.05);
+        enemyHPMax = Math.round(enemyHPMax * 1.05);
+        enemySpeed = Math.min(enemySpeed * 1.025, 5);
+    }
+}
+
+//―― 描画 ――
+function draw() {
+    ctx.clearRect(0, 0, 400, 600);
+
+    // shooter
+    ctx.fillStyle = "white";
+    ctx.fillRect(shooter.x - 20, shooter.y, 40, 10);
+
+    // slow zone
+    if (slowZone) {
+        ctx.fillStyle = "rgba(255,0,0,0.2)";
+        ctx.fillRect(0, 450, 400, 150);
+    }
+
+    // laser
+    if (laserActive) {
+        ctx.fillStyle = "cyan";
+        ctx.fillRect(0, 300, 400, 4);
+    }
+
+    // bullets
+    ctx.fillStyle = "yellow";
+    bullets.forEach(b => {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.size, 0, Math.PI*2);
+        ctx.fill();
+    });
+
+    // enemies
+    enemies.forEach(e => {
+        let ratio = e.hp / e.maxHp;
+        ctx.fillStyle = `rgb(${255 - ratio*255}, ${ratio*255}, 0)`;
+        ctx.fillRect(e.x - 20, e.y - 20, 40, 40);
+
+        ctx.fillStyle = "black";
+        ctx.fillText(e.hp, e.x - 5, e.y + 5);
+    });
+
+    // wave
+    ctx.fillStyle = "rgba(0,150,255,0.4)";
+    waves.forEach(w => {
+        ctx.fillRect(0, w.y, 400, w.height);
+    });
+
+    document.getElementById("ui").innerText = "Money: " + money;
+}
+
+loop();
+</script>
+</body>
+</html>
